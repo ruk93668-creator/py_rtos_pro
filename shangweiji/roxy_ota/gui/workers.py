@@ -24,6 +24,7 @@ class QueryInfoWorker(QObject):
 
     def __init__(self, port: str, timeout: float = 3.0) -> None:
         super().__init__()
+        # 保存这次查询的端口和等待时间，串口由后台线程打开。
         self.port = port
         self.timeout = timeout
 
@@ -31,6 +32,7 @@ class QueryInfoWorker(QObject):
     def run(self) -> None:
         try:
             self.log.emit(f"正在以 38400 波特率打开 {self.port}……")
+            # 只在读取 INFO 期间占用端口，退出会话后再通知界面。
             with RoxyDevice(self.port) as device:
                 self.log.emit("已发送 QUERY_INFO")
                 info: DeviceInfo = device.query_info(timeout=self.timeout)
@@ -68,7 +70,7 @@ class OtaWorker(QObject):
         ota_timeout: float = 10.0,
     ) -> None:
         super().__init__()
-        # Keep immutable references for the complete worker lifetime.
+        # 在工作线程执行期间使用启动时选定的端口、固件包和超时。
         self.port = port
         self.package = package
         self.query_timeout = query_timeout
@@ -79,11 +81,13 @@ class OtaWorker(QObject):
         try:
             self.status.emit("准备中……")
             self.log.emit(f"正在以 38400 波特率打开 {self.port}……")
+            # 发送前重新查询设备，避免沿用打开窗口时的旧槽位。
             with RoxyDevice(self.port) as device:
                 self.log.emit("已发送 QUERY_INFO")
                 fresh_info = device.query_info(timeout=self.query_timeout)
                 self.log.emit("已收到 INFO")
 
+                # 按当前非运行槽取出镜像，再由协议层生成目标版本。
                 target_slot = inactive_slot(fresh_info.current_slot)
                 if target_slot is None:
                     raise OtaError("当前运行槽位无效")
@@ -94,6 +98,7 @@ class OtaWorker(QObject):
                     f"目标槽位：{plan.target_slot}；版本：{plan.version}"
                 )
 
+                # 串口收发留在后台，界面通过信号接收阶段和进度。
                 updater = OtaUpdater(
                     device,
                     plan.image,
@@ -107,12 +112,12 @@ class OtaWorker(QObject):
                     log_callback=self._emit_log,
                 )
 
-                # END ACK is the OTA success criterion.  Close before waiting
-                # because the MCU may reset and briefly drop the USB-UART link.
+                # END 已被确认，先释放串口，给设备复位后重新连接的时间。
                 self.status.emit("刷新设备信息……")
                 device.close()
 
             time.sleep(0.2)
+            # 单独执行升级后的 INFO 查询，查询失败时仍保留已确认的上传结果。
             try:
                 with RoxyDevice(self.port) as refreshed_device:
                     self.log.emit("已发送 QUERY_INFO")
@@ -130,8 +135,7 @@ class OtaWorker(QObject):
 
     def _on_progress(self, sent_bytes: int, total_bytes: int) -> None:
         self.progress.emit(sent_bytes, total_bytes)
-        # Keep the visible log concise while preserving byte-level progress in
-        # the progress signal and progress bar.
+        # 每包都更新进度条，日志只在进入新的 10% 区间时输出。
         percent = int(sent_bytes * 100 / total_bytes) if total_bytes else 0
         bucket = percent // 10
         last_bucket = getattr(self, "_last_log_bucket", -1)
@@ -140,6 +144,7 @@ class OtaWorker(QObject):
             self.log.emit(f"{percent}%（{sent_bytes} / {total_bytes} 字节）")
 
     def _emit_status(self, value: str) -> None:
+        # 将协议层的阶段名称转换为界面文字，保留未知名称便于诊断。
         status_text = {
             "Preparing...": "准备中……",
             "Sending BEGIN...": "发送 BEGIN……",
@@ -149,6 +154,7 @@ class OtaWorker(QObject):
         self.status.emit(status_text)
 
     def _emit_log(self, value: str) -> None:
+        # 在界面层翻译固定日志，协议层无需依赖 Qt。
         log_text = {
             "BEGIN ... ACK": "BEGIN 已收到 ACK",
             "Upload started": "开始上传",

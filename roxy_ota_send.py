@@ -122,6 +122,7 @@ class Response:
 def crc16_ccitt_false(data: bytes) -> int:
     """Return CRC-16/CCITT-FALSE (poly 0x1021, init 0xFFFF)."""
 
+    # 从协议规定的初值开始，按每个字节的高位迭代 CRC。
     crc = 0xFFFF
     for value in data:
         crc ^= value << 8
@@ -150,6 +151,7 @@ def build_frame(frame_type: int, seq: int, payload: bytes) -> bytes:
 
 
 def build_begin_frame(version: int, firmware_size: int, firmware_crc32: int) -> bytes:
+    # 打包前核对版本、长度和镜像 CRC 能写入 BEGIN 的三个 32 位字段。
     if not 0 <= version <= 0xFFFFFFFF:
         raise FrameError(f"version out of uint32 range: {version}")
     if not 0 <= firmware_size <= 0xFFFFFFFF:
@@ -161,6 +163,7 @@ def build_begin_frame(version: int, firmware_size: int, firmware_crc32: int) -> 
 
 
 def build_data_frame(seq: int, offset: int, data: bytes) -> bytes:
+    # 校验字节偏移和分块长度，保留最后一个短分包。
     if not 0 <= offset <= 0xFFFFFFFF:
         raise FrameError(f"offset out of uint32 range: {offset}")
     if not 0 < len(data) <= MAX_DATA_SIZE:
@@ -169,12 +172,14 @@ def build_data_frame(seq: int, offset: int, data: bytes) -> bytes:
 
 
 def build_end_frame(seq: int) -> bytes:
+    # END 使用下一个帧序号，载荷为空。
     return build_frame(CMD_END, seq, b"")
 
 
 def parse_frame(raw: bytes) -> OtaFrame:
     """Validate a complete frame and return its decoded fields."""
 
+    # 头部或最短长度不符时，后续字段没有可靠的偏移。
     if len(raw) < FRAME_MIN_SIZE:
         raise FrameError(f"frame too short: {len(raw)} bytes")
     if raw[:2] != SOF:
@@ -182,6 +187,7 @@ def parse_frame(raw: bytes) -> OtaFrame:
 
     frame_type = raw[2]
     seq, payload_length = struct.unpack_from("<HH", raw, 3)
+    # 先核对载荷上限，再确认实收字节数与头部声明一致。
     if payload_length > MAX_PAYLOAD_SIZE:
         raise FrameError(f"payload length exceeds {MAX_PAYLOAD_SIZE}: {payload_length}")
     expected_length = FRAME_HEADER_SIZE + payload_length + FRAME_CRC_SIZE
@@ -190,6 +196,7 @@ def parse_frame(raw: bytes) -> OtaFrame:
             f"frame length mismatch: got {len(raw)}, expected {expected_length}"
         )
 
+    # 核对尾部 CRC 后才把载荷交给响应处理。
     received_crc = struct.unpack_from("<H", raw, FRAME_HEADER_SIZE + payload_length)[0]
     calculated_crc = crc16_ccitt_false(raw[2 : FRAME_HEADER_SIZE + payload_length])
     if received_crc != calculated_crc:
@@ -206,6 +213,7 @@ class FrameStreamParser:
     """Incrementally find and validate frames in a byte stream."""
 
     def __init__(self) -> None:
+        # 保留上次读取时尚未凑齐的串口字节。
         self._buffer = bytearray()
 
     def feed(self, data: bytes) -> list[tuple[Optional[OtaFrame], Optional[FrameError]]]:
@@ -285,6 +293,7 @@ def receive_frame(serial_port: Any, timeout: float) -> OtaFrame:
 def wait_response(serial_port: Any, expected_seq: int, timeout: float) -> Response:
     """Wait for an ACK/NACK for exactly expected_seq."""
 
+    # 把读取错误转换为响应种类，让查询与升级调用方分别处理。
     try:
         frame = receive_frame(serial_port, timeout)
     except TimeoutError as exc:
@@ -294,6 +303,7 @@ def wait_response(serial_port: Any, expected_seq: int, timeout: float) -> Respon
     except Exception as exc:
         return Response("ERROR", error=f"serial read failed: {exc}")
 
+    # INFO 有独立载荷，首先确认其序号属于本次查询。
     if frame.frame_type == RSP_INFO:
         if frame.seq != expected_seq:
             return Response(
@@ -305,6 +315,7 @@ def wait_response(serial_port: Any, expected_seq: int, timeout: float) -> Respon
                 ),
             )
         return Response("INFO", frame=frame)
+    # 普通确认和拒绝响应必须使用空载荷，并匹配发送帧序号。
     if frame.frame_type not in (RSP_ACK, RSP_NACK):
         return Response(
             "ERROR",
@@ -327,6 +338,7 @@ def wait_response(serial_port: Any, expected_seq: int, timeout: float) -> Respon
 
 
 def _parse_uint32(value: str) -> int:
+    # 允许命令行使用十进制或带前缀的整数，但数值须符合 uint32。
     try:
         number = int(value, 0)
     except ValueError as exc:
@@ -337,6 +349,7 @@ def _parse_uint32(value: str) -> int:
 
 
 def _parse_positive_float(value: str) -> float:
+    # 超时时间必须大于零，避免等待逻辑立即过期。
     try:
         number = float(value)
     except ValueError as exc:
@@ -349,6 +362,7 @@ def _parse_positive_float(value: str) -> float:
 def _is_bootloader_path(path: Path) -> bool:
     """Return whether an AXF path is clearly a Bootloader output."""
 
+    # 同时识别目录名和文件名中的 Bootloader 标识。
     for part in path.parts:
         name = part.lower()
         if name == "boot" or "bootloader" in name:
@@ -379,6 +393,7 @@ def find_axf_files(project_root: Path) -> list[Path]:
 
 
 def _slot_path_tokens(slot: str) -> tuple[str, ...]:
+    # 识别不同 Keil 目标命名下同一槽的 Application 产物。
     return {
         "A": ("applicationa", "application_a", "appa"),
         "B": ("applicationb", "application_b", "appb"),
@@ -392,6 +407,7 @@ def select_axf(project_root: Path, slot: str, axf_path: Optional[str] = None) ->
     if slot not in SLOT_INFO:
         raise OtaError(f"invalid slot: {slot!r}; choose A or B")
 
+    # 显式指定的 AXF 优先，先排除非文件、扩展名错误和 Bootloader 产物。
     if axf_path is not None:
         selected = Path(axf_path).expanduser().resolve()
         if not selected.is_file():
@@ -402,6 +418,7 @@ def select_axf(project_root: Path, slot: str, axf_path: Optional[str] = None) ->
             raise OtaError(f"Bootloader AXF cannot be used for OTA:\n{selected}")
         return selected
 
+    # 自动选择时按槽位标识查找，多个候选必须由用户消除歧义。
     all_axfs = find_axf_files(project_root)
     if not all_axfs:
         raise OtaError(f"no AXF file found under:\n{project_root.resolve()}")
@@ -431,6 +448,7 @@ def select_axf(project_root: Path, slot: str, axf_path: Optional[str] = None) ->
 def resolve_fromelf(user_path: Optional[str] = None) -> Path:
     """Resolve ARMCC fromelf without downloading or installing anything."""
 
+    # 优先采用用户指定的工具，其次检查本机 Keil 路径及 PATH。
     if user_path is not None:
         selected = Path(user_path).expanduser().resolve()
         if selected.is_file():
@@ -452,6 +470,7 @@ def resolve_fromelf(user_path: Optional[str] = None) -> Path:
 def generate_bin(axf_path: Path, slot: str, fromelf_path: Path) -> Path:
     """Generate the slot-specific BIN beside the selected AXF."""
 
+    # 生成与目标槽对应的 BIN，写到所选 AXF 的同目录。
     slot = slot.upper()
     output_name = f"Application_{slot}.bin"
     output_path = axf_path.parent / output_name
@@ -479,6 +498,7 @@ def generate_bin(axf_path: Path, slot: str, fromelf_path: Path) -> Path:
     except OSError as exc:
         raise OtaError(f"failed to execute fromelf: {exc}") from exc
 
+    # 保留转换工具的错误信息，并确认输出文件实际存在且非空。
     if result.returncode != 0:
         details = [f"fromelf failed with exit code {result.returncode}"]
         if result.stdout.strip():
@@ -496,6 +516,7 @@ def generate_bin(axf_path: Path, slot: str, fromelf_path: Path) -> Path:
 def detect_linked_slot(reset_handler: int) -> str:
     """Infer A/B from the real (Thumb bit cleared) Reset_Handler address."""
 
+    # 清除 Thumb 标志后，使用实际复位入口地址判定链接槽。
     if (reset_handler & 1) == 0:
         return "UNKNOWN"
     reset_address = reset_handler & ~1
@@ -515,6 +536,7 @@ def analyze_firmware(
 ) -> FirmwareInfo:
     """Read a BIN and verify its vector table belongs to the requested slot."""
 
+    # 载入 BIN 后复用字节级解析，使文件与包内镜像经过相同检查。
     try:
         firmware = path.read_bytes()
     except OSError as exc:
@@ -542,6 +564,7 @@ def analyze_firmware_bytes(
 ) -> FirmwareInfo:
     """Analyze already-loaded BIN bytes, including ciallo members."""
 
+    # 按用户选定槽位的容量检查镜像，再读取启动所需的两个向量。
     slot = slot.upper()
     if slot not in SLOT_INFO:
         raise OtaError(f"invalid slot: {slot!r}; choose A or B")
@@ -556,6 +579,7 @@ def analyze_firmware_bytes(
     if size < 8:
         raise OtaError("firmware must contain the initial MSP and Reset_Handler (8 bytes)")
 
+    # 栈顶要落在合法 SRAM，复位向量必须设置 Thumb 标志。
     msp, reset_handler = struct.unpack_from("<II", firmware, 0)
     if not SRAM_START < msp <= SRAM_END:
         raise OtaError(
@@ -565,6 +589,7 @@ def analyze_firmware_bytes(
     if (reset_handler & 1) == 0:
         raise OtaError(f"Reset_Handler 0x{reset_handler:08X} is not a Thumb address")
 
+    # 用实际入口反推链接槽，发现镜像属于另一槽时终止。
     reset_address = reset_handler & ~1
     linked_slot = detect_linked_slot(reset_handler)
     if linked_slot != slot:
@@ -575,6 +600,7 @@ def analyze_firmware_bytes(
             f"Reset_Handler = 0x{reset_handler:08X}"
         )
 
+    # 预先计算分包数并为 END 留一个序号。
     packet_count = (size + MAX_DATA_SIZE - 1) // MAX_DATA_SIZE
     if packet_count + 1 > 0xFFFF:
         raise OtaError("firmware requires more than the protocol's uint16 sequence space")
@@ -603,10 +629,12 @@ def analyze_firmware_bytes(
 def validate_firmware(path: Path, version: int, slot: str) -> FirmwareInfo:
     """Backward-compatible wrapper for callers of the original script."""
 
+    # 旧入口沿用相同的镜像解析规则。
     return analyze_firmware(path, version, slot)
 
 
 def _manifest_hex32(entry: dict[str, Any], key: str) -> int:
+    # 将清单中的数值字符串转换为 32 位地址或校验值。
     value = entry.get(key)
     if not isinstance(value, str):
         raise OtaError(f"manifest field {key!r} must be a hexadecimal string")
@@ -620,6 +648,7 @@ def _manifest_hex32(entry: dict[str, Any], key: str) -> int:
 
 
 def _manifest_entry(info: FirmwareInfo, slot: str) -> dict[str, Any]:
+    # 清单元数据由已验证的镜像生成，同时记录槽位和内容摘要。
     return {
         "file": f"Application_{slot}.bin",
         "size": info.size,
@@ -637,6 +666,7 @@ def _validate_manifest_entry(
     data: bytes,
     package_path: Path,
 ) -> FirmwareInfo:
+    # 确认槽位条目的类型、名称和必填字段后再比较镜像内容。
     if not isinstance(entry, dict):
         raise OtaError(f"manifest image {slot} must be an object")
     expected_file = f"Application_{slot}.bin"
@@ -650,6 +680,7 @@ def _validate_manifest_entry(
     if missing:
         raise OtaError(f"manifest image {slot} is missing: {', '.join(missing)}")
 
+    # 直接根据包内 BIN 计算实际参数，发现清单与镜像不符即拒绝。
     virtual_path = Path(f"{package_path}!{expected_file}")
     info = analyze_firmware_bytes(data, virtual_path, 0, slot, source_ciallo=package_path)
     if entry["size"] != info.size:
@@ -671,6 +702,7 @@ def _validate_manifest_entry(
 def build_ciallo(project_root: Path) -> Path:
     """Build both Application images and package them with manifest.json."""
 
+    # 分别提取两个应用槽的 BIN，构造包之前逐槽验证。
     selected_fromelf = resolve_fromelf()
     infos: dict[str, FirmwareInfo] = {}
     for slot in ("A", "B"):
@@ -684,6 +716,7 @@ def build_ciallo(project_root: Path) -> Path:
             generated_bin=generated_bin,
         )
 
+    # 两个槽均准备完成后写入同一个更新包。
     package_path = project_root.resolve() / "info.ciallo"
     write_ciallo_package(package_path, infos)
     print("CIALLO generated successfully.")
@@ -694,6 +727,7 @@ def build_ciallo(project_root: Path) -> Path:
 def write_ciallo_package(package_path: Path, infos: dict[str, FirmwareInfo]) -> Path:
     """Write a ciallo archive from two already-validated slot images."""
 
+    # 清单和压缩包必须同时包含 A、B 两个槽的镜像。
     if set(infos) != {"A", "B"}:
         raise OtaError("ciallo package requires validated images for both A and B")
     manifest = {
@@ -712,6 +746,7 @@ def write_ciallo_package(package_path: Path, infos: dict[str, FirmwareInfo]) -> 
                 package.write(infos[slot].path, arcname=f"Application_{slot}.bin")
     except (OSError, zipfile.BadZipFile) as exc:
         raise OtaError(f"failed to create ciallo package {package_path}: {exc}") from exc
+    # 只有实际生成非空归档才向调用者返回输出路径。
     if not package_path.is_file() or package_path.stat().st_size <= 0:
         raise OtaError(f"ciallo package was not created:\n{package_path}")
     return package_path
@@ -720,6 +755,7 @@ def write_ciallo_package(package_path: Path, infos: dict[str, FirmwareInfo]) -> 
 def load_ciallo(package_path: Path, target_slot: str, version: int) -> FirmwareInfo:
     """Load and validate the target image from an existing .ciallo package."""
 
+    # 从目标槽名称和清单格式开始验证，避免依赖压缩条目的排列顺序。
     target_slot = target_slot.upper()
     if target_slot not in SLOT_INFO:
         raise OtaError(f"invalid target slot: {target_slot!r}; choose A or B")
@@ -745,6 +781,7 @@ def load_ciallo(package_path: Path, target_slot: str, version: int) -> FirmwareI
                 raise OtaError("ciallo manifest must contain images A and B")
 
             validated: dict[str, FirmwareInfo] = {}
+            # 逐个读取并检查两个应用槽的镜像。
             for slot in ("A", "B"):
                 file_name = f"Application_{slot}.bin"
                 if names.count(file_name) != 1:
@@ -756,6 +793,7 @@ def load_ciallo(package_path: Path, target_slot: str, version: int) -> FirmwareI
     except (OSError, zipfile.BadZipFile) as exc:
         raise OtaError(f"cannot read ciallo package {package_path}: {exc}") from exc
 
+    # 完成整包验证后，只返回当前目标槽的发送描述。
     selected = validated[target_slot]
     return FirmwareInfo(
         path=selected.path,
@@ -777,6 +815,7 @@ def load_ciallo(package_path: Path, target_slot: str, version: int) -> FirmwareI
 
 
 def print_firmware_info(info: FirmwareInfo) -> None:
+    # 同时列出来源和目标槽，使发送前可以核对所选镜像。
     print("Firmware:")
     if info.source_ciallo is not None:
         print(f"  source        = {info.source_ciallo}")
@@ -798,6 +837,7 @@ def print_firmware_info(info: FirmwareInfo) -> None:
 
 
 def _write_frame(serial_port: Any, frame: bytes) -> None:
+    # 完整写出并刷新当前帧，短写时直接报告串口错误。
     try:
         sent = serial_port.write(frame)
         if sent is not None and sent != len(frame):
@@ -812,6 +852,7 @@ def _write_frame(serial_port: Any, frame: bytes) -> None:
 def query_device_info(serial_port: Any, timeout: float = 10.0) -> DeviceInfo:
     """Send QUERY_INFO and decode the MCU's fixed 44-byte INFO payload."""
 
+    # 读取设备当前两槽的状态，固定序号 0 用于关联 INFO 响应。
     request = build_frame(CMD_QUERY_INFO, 0, b"")
     _write_frame(serial_port, request)
     response = wait_response(serial_port, 0, timeout)
@@ -823,6 +864,7 @@ def query_device_info(serial_port: Any, timeout: float = 10.0) -> DeviceInfo:
             f"expected {INFO_PAYLOAD_SIZE}"
         )
 
+    # 按设备的小端字段布局解码，并核对运行槽与状态值。
     values = struct.unpack("<11I", response.frame.payload)
     info = DeviceInfo(*values)
     if info.current_slot not in (0, 1, 2):
@@ -834,14 +876,17 @@ def query_device_info(serial_port: Any, timeout: float = 10.0) -> DeviceInfo:
 
 
 def _slot_label(value: int) -> str:
+    # 将协议定义的运行槽映射为名称，未识别的槽位显示 UNKNOWN。
     return {0: "NONE", 1: "A", 2: "B"}.get(value, "UNKNOWN")
 
 
 def _state_label(value: int) -> str:
+    # 显示设备元数据内的槽位状态。
     return SLOT_STATE_NAMES.get(value, f"UNKNOWN({value})")
 
 
 def print_device_info(info: DeviceInfo) -> None:
+    # 分别显示设备当前运行位置和两个槽的元数据。
     print("Device:")
     print(f"  running slot = {_slot_label(info.current_slot)}")
     print()
@@ -863,6 +908,7 @@ def print_device_info(info: DeviceInfo) -> None:
 def determine_target_slot(info: DeviceInfo, requested_slot: Optional[str] = None) -> str:
     """Choose the inactive slot, or validate an explicitly requested target."""
 
+    # 先确认设备运行在哪一槽，再检查显式或自动选择的目标。
     running = _slot_label(info.current_slot)
     if running not in ("A", "B"):
         raise OtaError("cannot determine current running slot")
@@ -873,6 +919,7 @@ def determine_target_slot(info: DeviceInfo, requested_slot: Optional[str] = None
 
 
 def next_version(info: DeviceInfo) -> int:
+    # 从双槽中的最大版本递增，避免覆盖新版本或 32 位回绕。
     maximum = max(info.slot_a_version, info.slot_b_version)
     if maximum == 0xFFFFFFFF:
         raise OtaError("cannot increment firmware version beyond uint32 maximum")
@@ -880,11 +927,13 @@ def next_version(info: DeviceInfo) -> int:
 
 
 def send_and_wait_ack(serial_port: Any, frame: bytes, seq: int, timeout: float) -> Response:
+    # 串行发送一个完整帧并等待相同序号的响应。
     _write_frame(serial_port, frame)
     return wait_response(serial_port, seq, timeout)
 
 
 def _raise_response_error(response: Response, seq: int, offset: Optional[int] = None) -> None:
+    # 保留失败种类，若出错的是数据帧，同时报告字节偏移。
     if response.kind == "NACK":
         details = f"NACK received\nseq = {seq}"
     elif response.kind == "TIMEOUT":
@@ -898,6 +947,7 @@ def _raise_response_error(response: Response, seq: int, offset: Optional[int] = 
 
 
 def _require_ack(serial_port: Any, frame: bytes, seq: int, timeout: float, offset: Optional[int] = None) -> None:
+    # 当前帧未被确认时中止整个传输。
     response = send_and_wait_ack(serial_port, frame, seq, timeout)
     if response.kind != "ACK":
         _raise_response_error(response, seq, offset)
@@ -915,10 +965,11 @@ def prepare_firmware(
 
     slot = slot.upper()
     if bin_path is not None:
-        # --bin is the highest-priority source and must not invoke fromelf.
+        # 显式指定 BIN 时直接解析，无需调用 Keil 转换工具。
         selected_bin = Path(bin_path).expanduser().resolve()
         return analyze_firmware(selected_bin, version, slot)
 
+    # 未指定 BIN 时才从相应槽的 AXF 转换，并复核所得镜像。
     selected_axf = select_axf(project_root, slot, axf_path)
     selected_fromelf = resolve_fromelf(fromelf_path)
     generated_bin = generate_bin(selected_axf, slot, selected_fromelf)
@@ -934,6 +985,7 @@ def prepare_firmware(
 def prepare_target_firmware(project_root: Path, target_slot: str, version: int) -> FirmwareInfo:
     """Use info.ciallo when present; only absent packages may fall back to AXF."""
 
+    # 优先使用现有固件包，包校验失败时直接向用户报告。
     project_root = project_root.resolve()
     package_path = project_root / "info.ciallo"
     if package_path.exists():
@@ -941,6 +993,7 @@ def prepare_target_firmware(project_root: Path, target_slot: str, version: int) 
             raise OtaError(f"info.ciallo is not a regular file:\n{package_path}")
         return load_ciallo(package_path, target_slot, version)
 
+    # 仅在包不存在时，从目标槽的 AXF 生成 BIN。
     selected_axf = select_axf(project_root, target_slot)
     selected_fromelf = resolve_fromelf()
     generated_bin = generate_bin(selected_axf, target_slot, selected_fromelf)
@@ -959,6 +1012,7 @@ def open_serial(port: str) -> Any:
     except ImportError as exc:
         raise OtaError("pyserial 未安装，请先执行：pip install pyserial") from exc
 
+    # 按设备固件的固定波特率和帧格式打开串口。
     try:
         serial_port = serial.Serial(
             port=port,
@@ -980,6 +1034,7 @@ def open_serial(port: str) -> Any:
             setattr(serial_port, name, False)
         except Exception:
             pass
+    # 清掉上次会话的残留字节，失败时关闭刚打开的设备。
     try:
         serial_port.reset_input_buffer()
         serial_port.reset_output_buffer()
@@ -995,6 +1050,7 @@ def run_ota_on_serial(info: FirmwareInfo, serial_port: Any, timeout: float) -> N
     _require_ack(serial_port, begin, 0, timeout)
     print("BEGIN ... ACK")
 
+    # 按镜像中的字节偏移逐包发送，收到 ACK 后才累计已发送长度。
     sent_size = 0
     for packet_index in range(info.packet_count):
         offset = packet_index * MAX_DATA_SIZE
@@ -1005,6 +1061,7 @@ def run_ota_on_serial(info: FirmwareInfo, serial_port: Any, timeout: float) -> N
         sent_size += len(chunk)
         print(f"[{seq:3d}/{info.packet_count}] {sent_size} / {info.size} bytes")
 
+    # 数据包全部确认后发送 END，只有最后这次确认到达才输出成功。
     end_seq = info.packet_count + 1
     _require_ack(serial_port, build_end_frame(end_seq), end_seq, timeout)
     print("END ... ACK")
@@ -1016,6 +1073,7 @@ def run_ota_on_serial(info: FirmwareInfo, serial_port: Any, timeout: float) -> N
 def run_ota(info: FirmwareInfo, port: str, timeout: float) -> None:
     """Compatibility wrapper for sending a prepared image at fixed 38400."""
 
+    # 已准备好的镜像也走同一串口发送过程，退出时总是释放端口。
     print_firmware_info(info)
     serial_port = open_serial(port)
     try:
@@ -1027,6 +1085,7 @@ def run_ota(info: FirmwareInfo, port: str, timeout: float) -> None:
 def run_query_info(port: str) -> None:
     """Query the device only; this path never builds or sends OTA data."""
 
+    # 查询模式只执行 INFO 交换，完成或失败都释放串口。
     serial_port = open_serial(port)
     try:
         info = query_device_info(serial_port, RESPONSE_TIMEOUT)
@@ -1038,10 +1097,12 @@ def run_query_info(port: str) -> None:
 def run_normal_ota(project_root: Path, port: str, requested_slot: Optional[str]) -> None:
     """Query first, choose the inactive slot/version, then run OTA."""
 
+    # 先从设备读取当前运行槽和版本，以免使用过时的升级目标。
     serial_port = open_serial(port)
     try:
         device_info = query_device_info(serial_port, RESPONSE_TIMEOUT)
         print_device_info(device_info)
+        # 选择非运行槽，同时验证对应镜像并计算本次版本。
         target_slot = determine_target_slot(device_info, requested_slot)
         version = next_version(device_info)
         firmware = prepare_target_firmware(project_root, target_slot, version)
@@ -1057,6 +1118,7 @@ def run_normal_ota(project_root: Path, port: str, requested_slot: Optional[str])
             print("  source       = AXF -> generated BIN")
         print()
         print_firmware_info(firmware)
+        # 展示镜像摘要后才通过同一会话发起升级。
         run_ota_on_serial(firmware, serial_port, RESPONSE_TIMEOUT)
     finally:
         serial_port.close()
@@ -1066,11 +1128,13 @@ class _MemorySerial:
     """Small serial-like source used only by the offline self-test."""
 
     def __init__(self, data: bytes, chunk_size: int = 3) -> None:
+        # 用内存字节模拟串口读写，离线校验不需要实际设备。
         self._data = data
         self._chunk_size = chunk_size
         self.writes: list[bytes] = []
 
     def read(self, size: int) -> bytes:
+        # 每次只返回一小块，覆盖串口未一次读完整帧的情形。
         if not self._data:
             return b""
         count = min(size, self._chunk_size, len(self._data))
@@ -1078,21 +1142,25 @@ class _MemorySerial:
         return result
 
     def write(self, data: bytes) -> int:
+        # 记录发送的原始帧，供自检查验请求内容。
         self.writes.append(bytes(data))
         return len(data)
 
     def flush(self) -> None:
+        # 内存端点没有待刷新的硬件发送缓冲。
         return None
 
 
 def run_self_test() -> None:
     """Run protocol and validation checks without importing or opening pyserial."""
 
+    # 先核对约定的波特率和已知帧字节，捕捉协议编码变动。
     assert SERIAL_BAUD == 38400
     assert build_frame(RSP_ACK, 0, b"").hex(" ").upper() == "AA 55 80 00 00 00 00 DC 33"
     assert build_frame(RSP_ACK, 1, b"").hex(" ").upper() == "AA 55 80 01 00 00 00 68 45"
     assert build_frame(CMD_QUERY_INFO, 0, b"").hex(" ").upper() == "AA 55 05 00 00 00 00 5B 32"
 
+    # 在临时目录构造两槽样本，检查向量、最后一个短包和镜像选择。
     with tempfile.TemporaryDirectory(prefix="ota_send_selftest_") as temp_dir:
         root = Path(temp_dir)
         synthetic_a = bytearray(34644)
@@ -1131,6 +1199,7 @@ def run_self_test() -> None:
         last_data = build_data_frame(136, 135 * 256, info.data[135 * 256 :])
         assert len(parse_frame(last_data).payload[4:]) == 84
 
+        # 用内存串口提供断续的字节流，验证帧同步和应答校验。
         ack = build_frame(RSP_ACK, 42, b"")
         stream = _MemorySerial(b"noise\xAA" + ack, chunk_size=2)
         response = wait_response(stream, 42, 1.0)
@@ -1185,6 +1254,7 @@ def run_self_test() -> None:
         else:
             raise AssertionError("uint32 version overflow was not rejected")
 
+        # 对双槽包做往返读取，并检查被改动的数据能否被识别。
         ciallo_path = root / "info.ciallo"
         write_ciallo_package(ciallo_path, {"A": info, "B": b_info})
         loaded = load_ciallo(ciallo_path, "B", 6)
@@ -1230,6 +1300,7 @@ def run_self_test() -> None:
 
 
 def build_arg_parser() -> argparse.ArgumentParser:
+    # 将离线打包、单独查询与正常升级暴露为独立的命令行入口。
     parser = argparse.ArgumentParser(description="PY32F071 stop-and-wait OTA sender")
     parser.add_argument("--port", help="serial port, for example COM7")
     parser.add_argument("--slot", type=lambda value: value.upper(), choices=("A", "B"))
@@ -1250,11 +1321,13 @@ def build_arg_parser() -> argparse.ArgumentParser:
 def main(argv: Optional[Iterable[str]] = None) -> int:
     parser = build_arg_parser()
     args = parser.parse_args(argv)
+    # 离线自检独立运行，无需打开串口。
     if args.self_test:
         run_self_test()
         return 0
 
     try:
+        # 打包模式只读取本地固件，查询模式只读设备信息。
         if args.ciallo:
             if args.port is not None or args.query_info or args.slot is not None:
                 parser.error("--ciallo cannot be combined with --port, --query-info, or --slot")
@@ -1269,6 +1342,7 @@ def main(argv: Optional[Iterable[str]] = None) -> int:
             run_query_info(args.port)
             return 0
 
+        # 正常升级才使用串口执行完整事务。
         if args.port is None:
             parser.error("normal OTA requires --port")
         run_normal_ota(Path(__file__).resolve().parent, args.port, args.slot)

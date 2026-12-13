@@ -43,6 +43,7 @@ class CialloPackage:
     image_b: FirmwareImage
 
     def image_for_slot(self, slot: str) -> FirmwareImage:
+        # 根据计划中的目标槽返回其专用镜像。
         normalized = slot.upper()
         if normalized == "A":
             return self.image_a
@@ -52,6 +53,7 @@ class CialloPackage:
 
 
 def _manifest_uint32(entry: dict[str, Any], key: str) -> int:
+    # 清单中的地址和校验值以字符串保存，转换后要落在 32 位范围内。
     value = entry.get(key)
     if not isinstance(value, str):
         raise OtaError(f"manifest field {key!r} must be a hexadecimal string")
@@ -65,6 +67,7 @@ def _manifest_uint32(entry: dict[str, Any], key: str) -> int:
 
 
 def _validate_vector_table(data: bytes, slot: str, source_name: str) -> tuple[int, int, str]:
+    # 先确认镜像能放入槽且包含两个完整向量，再读取启动地址。
     if not 0 < len(data) <= MAX_FIRMWARE_SIZE:
         raise OtaError(
             f"{source_name}: size {len(data)} is invalid; "
@@ -73,6 +76,7 @@ def _validate_vector_table(data: bytes, slot: str, source_name: str) -> tuple[in
     if len(data) < 8:
         raise OtaError(f"{source_name}: firmware must contain MSP and Reset_Handler")
 
+    # 确认初始栈顶位于 SRAM，并验证复位向量的 Thumb 标志。
     msp, reset_handler = struct.unpack_from("<II", data, 0)
     if not SRAM_START < msp <= SRAM_END:
         raise OtaError(
@@ -82,6 +86,7 @@ def _validate_vector_table(data: bytes, slot: str, source_name: str) -> tuple[in
     if (reset_handler & 1) == 0:
         raise OtaError(f"{source_name}: Reset_Handler 0x{reset_handler:08X} is not Thumb")
 
+    # 去掉 Thumb 标志后，实际入口地址必须位于所选槽。
     reset_address = reset_handler & ~1
     start, end = SLOT_RANGES[slot]
     if not start <= reset_address < end:
@@ -94,6 +99,7 @@ def _validate_vector_table(data: bytes, slot: str, source_name: str) -> tuple[in
 def validate_firmware_bytes(data: bytes, slot: str, source_name: str = "firmware") -> FirmwareImage:
     """Validate vector table and calculate metadata from immutable BIN bytes."""
 
+    # 按目标槽检查向量表，再从同一份字节重新计算校验值。
     slot = slot.upper()
     if slot not in SLOT_RANGES:
         raise OtaError(f"invalid firmware slot: {slot!r}")
@@ -117,6 +123,7 @@ def _validate_manifest_image(
     data: bytes,
     package_path: Path,
 ) -> FirmwareImage:
+    # 先核对清单字段和文件名，后续才进行镜像级检查。
     if not isinstance(entry, dict):
         raise OtaError(f"manifest image {slot} must be an object")
     file_name = f"Application_{slot}.bin"
@@ -132,6 +139,7 @@ def _validate_manifest_image(
         raise OtaError(f"manifest image {slot} size must be an integer")
 
     source_name = f"{package_path}!{file_name}"
+    # 从实际镜像重算元数据，并逐项与清单核对。
     actual = validate_firmware_bytes(data, slot, source_name)
     if entry["size"] != actual.size:
         raise OtaError(
@@ -155,6 +163,7 @@ def _validate_manifest_image(
 def load_ciallo(path: str | Path) -> CialloPackage:
     """Read and strictly validate an existing ciallo archive without modifying it."""
 
+    # 打开包之前先确认路径指向普通文件。
     package_path = Path(path).expanduser().resolve()
     if not package_path.exists():
         raise OtaError(f"firmware package does not exist:\n{package_path}")
@@ -163,6 +172,7 @@ def load_ciallo(path: str | Path) -> CialloPackage:
 
     try:
         with zipfile.ZipFile(package_path, "r") as package:
+            # 清单与两个槽的镜像必须各出现一次，再检查归档 CRC。
             names = package.namelist()
             if names.count("manifest.json") != 1:
                 raise OtaError("manifest.json is missing or duplicated")
@@ -174,6 +184,7 @@ def load_ciallo(path: str | Path) -> CialloPackage:
             if bad_member is not None:
                 raise OtaError(f"ZIP CRC check failed for {bad_member}")
 
+            # 解析清单时核对格式版本和两槽描述。
             try:
                 manifest = json.loads(package.read("manifest.json").decode("utf-8"))
             except (UnicodeDecodeError, json.JSONDecodeError) as exc:
@@ -186,6 +197,7 @@ def load_ciallo(path: str | Path) -> CialloPackage:
             if not isinstance(images, dict) or not all(slot in images for slot in ("A", "B")):
                 raise OtaError("manifest.json must contain images A and B")
 
+            # 两个槽均通过镜像检查后才能交付完整固件包。
             data_a = package.read("Application_A.bin")
             data_b = package.read("Application_B.bin")
             image_a = _validate_manifest_image(images["A"], "A", data_a, package_path)

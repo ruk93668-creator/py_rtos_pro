@@ -13,6 +13,7 @@ class ConnectionMode(IntEnum):
 
     @property
     def display_name(self) -> str:
+        # 连接选择框使用面向用户的通道名称。
         return {
             ConnectionMode.TYPEC_UART: "Type-C",
             ConnectionMode.BLE_UART: "Bluetooth",
@@ -20,6 +21,7 @@ class ConnectionMode(IntEnum):
 
     @property
     def flag_name(self) -> str:
+        # 配置预览同时展示设备侧可识别的标志名称。
         return {
             ConnectionMode.TYPEC_UART: "TYPEC-UART",
             ConnectionMode.BLE_UART: "BLE-UART",

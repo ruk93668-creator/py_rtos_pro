@@ -25,6 +25,7 @@ class SerialTransportError(OtaError):
 
 
 def _import_serial() -> Any:
+    # 实际使用串口时才加载驱动，离线协议测试无需打开设备。
     try:
         import serial  # type: ignore
     except ImportError as exc:
@@ -37,6 +38,7 @@ def _import_serial() -> Any:
 def list_serial_ports() -> list[Any]:
     """Return available pyserial port descriptors, sorted by device name."""
 
+    # 统一加载 pyserial 后才调用平台的端口枚举接口。
     _import_serial()
     try:
         from serial.tools import list_ports  # type: ignore
@@ -51,10 +53,12 @@ class RoxyDevice:
     """One short-lived connection used to query a Roxy device."""
 
     def __init__(self, port: str):
+        # 记录端口名称，实际连接在 open 中建立。
         self.port = port
         self._serial: Any = None
 
     def open(self) -> None:
+        # 同一会话复用已打开的端口，通信参数与设备固件一致。
         if self._serial is not None:
             return
         serial = _import_serial()
@@ -75,11 +79,13 @@ class RoxyDevice:
                 f"cannot open serial port {self.port}: {exc}"
             ) from exc
 
+        # 尽量拉低 DTR 和 RTS，部分 USB 转串口驱动不支持写这些属性。
         for name in ("dtr", "rts"):
             try:
                 setattr(self._serial, name, False)
             except Exception:
                 pass
+        # 丢弃上次连接残留的字节，清理失败时关闭本次连接。
         try:
             self._serial.reset_input_buffer()
             self._serial.reset_output_buffer()
@@ -90,6 +96,7 @@ class RoxyDevice:
             ) from exc
 
     def close(self) -> None:
+        # 即使底层关闭报错，也清除当前对象持有的端口引用。
         if self._serial is not None:
             try:
                 self._serial.close()
@@ -99,6 +106,7 @@ class RoxyDevice:
     def query_info(self, timeout: float = 3.0) -> DeviceInfo:
         """Send QUERY_INFO and return the decoded 44-byte INFO payload."""
 
+        # QUERY_INFO 使用序号 0，通过当前会话等待唯一的回复。
         if self._serial is None:
             raise SerialTransportError("serial device is not open")
 
@@ -112,6 +120,7 @@ class RoxyDevice:
                 f"serial communication failed on {self.port}: {exc}"
             ) from exc
 
+        # 把超时和协议错误保留为可读的查询诊断。
         if response.kind == "TIMEOUT":
             raise SerialTransportError(
                 f"QUERY_INFO timeout on {self.port}: no INFO response"
@@ -121,6 +130,7 @@ class RoxyDevice:
                 f"QUERY_INFO frame error on {self.port}: {response.error}"
             )
         frame = response.frame
+        # 只有序号匹配的 INFO 可以用来刷新槽位状态。
         if frame is None:
             raise SerialTransportError("QUERY_INFO response did not contain a frame")
         if frame.frame_type == RSP_NACK:
@@ -142,6 +152,7 @@ class RoxyDevice:
     ) -> Response:
         """Write one frame and wait once; callers decide how to handle failure."""
 
+        # 先完整写入请求，遇到短写直接报告，避免等待一个不可能到来的回复。
         if self._serial is None:
             raise SerialTransportError("serial device is not open")
         try:
@@ -155,11 +166,14 @@ class RoxyDevice:
             raise
         except Exception as exc:
             raise SerialTransportError(f"serial write failed on {self.port}: {exc}") from exc
+        # 按本帧序号等待响应，超时由调用者处理。
         return wait_response(self._serial, expected_seq, timeout)
 
     def __enter__(self) -> "RoxyDevice":
+        # 进入查询或上传任务时才占用串口。
         self.open()
         return self
 
     def __exit__(self, _exc_type: Any, _exc_value: Any, _traceback: Any) -> None:
+        # 异常退出查询或上传时也会释放端口。
         self.close()
