@@ -83,9 +83,7 @@ static uint8_t KEY_ReadPhase(void)
 {
     uint8_t phase = 0U;
 
-    /*
-     * A 相放到 bit0
-     */
+    //把 A 相电平写入 bit0，B 相电平写入 bit1，组成查表使用的相位值。
     if (BSP_GPIO_READ(gpioa))
     {
         phase |= 0x01U;
@@ -121,20 +119,7 @@ static void KEY_AB_Process(void)
     phase = KEY_ReadPhase();
 
 
-    /*
-     * 检查非法跳变。
-     *
-     * ^ 是 XOR。
-     *
-     * 例如：
-     *
-     * 00 ^ 11 = 11 = 3
-     * 01 ^ 10 = 11 = 3
-     *
-     * 说明 A、B 两位同时发生变化。
-     *
-     * 正常正交编码器一次应该只变化一位。
-     */
+    //两相同时翻转属于非法跳变，丢弃此前尚未凑成整格的边沿。
     if ((s_previous ^ phase) == 3U)
     {
         /*
@@ -145,22 +130,10 @@ static void KEY_AB_Process(void)
     }
     else
     {
-        /*
-         * 把：
-         *
-         * previous previous phase phase
-         *
-         * 拼成一个 4bit 下标。
-         */
+        //旧相位和新相位各占两位，一起作为正交转换表下标。
         index = (uint8_t)((s_previous << 2) | phase);
 
-        /*
-         * 根据状态转换获得：
-         *
-         * +1
-         * -1
-         *  0
-         */
+        //按跳变方向累加边沿，重复采样的相位贡献为零。
         s_partial += s_delta[index];
     }
 
@@ -171,21 +144,7 @@ static void KEY_AB_Process(void)
     s_previous = phase;
 
 
-    /*
-     * 一个完整周期：
-     *
-     * 00
-     * ↓
-     * 01
-     * ↓
-     * 11
-     * ↓
-     * 10
-     * ↓
-     * 00
-     *
-     * 一共4次有效变化。
-     */
+    //累计四个同方向的净边沿才记作一格，待取出的转数限制在正负十格。
     if (s_partial >= 4)
     {
         if (s_turns < 10)
@@ -214,15 +173,7 @@ static void KEY_AB_Process(void)
  */
 void KEY_Init(void)
 {
-    /*
-     * 必须读取编码器当前真实状态。
-     *
-     * 不能默认：
-     *
-     * s_previous = 0
-     *
-     * 因为上电时 AB 不一定刚好是 00。
-     */
+    //上电从引脚的真实相位开始解码，防止第一次中断产生虚假旋转。
     s_previous = KEY_ReadPhase();
 
     s_partial = 0;
@@ -239,17 +190,7 @@ int8_t KEY_TakeRotation(void)
 {
     int8_t turns;
 
-    /*
-     * s_turns 会在 EXTI 中改变。
-     *
-     * 这里：
-     *
-     * 读取
-     * +
-     * 清零
-     *
-     * 必须作为一个完整操作。
-     */
+    //EXTI 可能同时累加转数，读取与清零必须放在同一临界区。
     taskENTER_CRITICAL();
 
     turns = s_turns;
@@ -268,6 +209,7 @@ int8_t KEY_TakeRotation(void)
  */
 bool KEY_IsPressed(void)
 {
+    //按键低电平有效，统一转换为按下时返回 true。
     return !BSP_GPIO_READ(gpios);
 }
 

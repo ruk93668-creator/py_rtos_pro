@@ -41,6 +41,7 @@ static uint8_t s_framebuffer[OLED_WIDTH * OLED_HEIGHT / 8U];
 //写指令
 static HAL_StatusTypeDef OLED_WriteCommands(uint8_t *data, uint8_t len)
 {
+    //控制字节选择命令通道，后续字节由屏控制器解释为寄存器指令。
     return BSP_IIC_WriteRegs(
         OLED_IIC_ID,
         OLED_ADDR,
@@ -52,6 +53,7 @@ static HAL_StatusTypeDef OLED_WriteCommands(uint8_t *data, uint8_t len)
 //写数据
 static HAL_StatusTypeDef OLED_WriteData(uint8_t *data, uint8_t len)
 {
+    //使用数据控制字把像素字节写入控制器当前选中的页。
     return BSP_IIC_WriteRegs(
         OLED_IIC_ID,
         OLED_ADDR,
@@ -97,6 +99,7 @@ void OLED_Init(void)
         0xAF              /* Display ON */
     };
 
+    //先清空本地帧缓冲，再配置显示控制器的页寻址和扫描方向。
     memset(s_framebuffer, 0, sizeof(s_framebuffer));
 
     OLED_WriteCommands(
@@ -104,7 +107,8 @@ void OLED_Init(void)
         (uint8_t)sizeof(init_commands)
     );
 
-    OLED_Refresh();//oled clear
+    //把空白帧送入屏显存，使上电画面与本地缓冲一致。
+    OLED_Refresh();
 }
 //一次性刷新屏幕
 void OLED_Refresh(void)
@@ -112,6 +116,7 @@ void OLED_Refresh(void)
     uint8_t page;
     uint8_t commands[3];
 
+    //按控制器的四个页分别定位并发送，每页对应连续八行像素。
     for (page = 0U; page < OLED_PAGES; page++)
     {
         /*
@@ -142,6 +147,7 @@ void OLED_Refresh(void)
 
 void OLED_Clear(void)
 {
+    //只清除待显示的帧缓冲，调用方准备好整帧后再刷新到屏幕。
     memset(s_framebuffer, 0, sizeof(s_framebuffer));
 }
 //打点
@@ -150,11 +156,13 @@ void OLED_DrawPixel(int16_t x, int16_t y, uint8_t color)
     uint16_t index;
     uint8_t mask;
 
+    //拒绝屏幕范围外的坐标，避免负数换算为数组下标。
     if ((x < 0) || (x >= (int16_t)OLED_WIDTH) ||
         (y < 0) || (y >= (int16_t)OLED_HEIGHT))
     {
         return;
     }
+    //每字节保存同一列的八行像素，用页号选字节、行内偏移选位。
     index = (uint16_t)(((uint16_t)(y >> 3) * OLED_WIDTH) + (uint16_t)x);
     mask = (uint8_t)(1U << (y & 7));
     if (color != 0U)
@@ -176,6 +184,7 @@ void OLED_DrawLine(int16_t x0, int16_t y0, int16_t x1, int16_t y1, uint8_t color
     int16_t err;
     int16_t e2;
 
+    //按两端点确定步进方向和初始误差，水平线与垂直线走同一流程。
     dx = (x0 < x1) ? (x1 - x0) : (x0 - x1);
     sx = (x0 < x1) ? 1 : -1;
     dy = (y0 < y1) ? (y0 - y1) : (y1 - y0);
@@ -188,6 +197,7 @@ void OLED_DrawLine(int16_t x0, int16_t y0, int16_t x1, int16_t y1, uint8_t color
         {
             break;
         }
+        //根据两倍累计误差推进横坐标、纵坐标或同时推进。
         e2 = (int16_t)(2 * err);
         if (e2 >= dy)
         {
@@ -204,6 +214,7 @@ void OLED_DrawLine(int16_t x0, int16_t y0, int16_t x1, int16_t y1, uint8_t color
 //空心矩形
 void OLED_DrawRect(int16_t x, int16_t y, int16_t width, int16_t height, uint8_t color)
 {
+    //空矩形直接返回，有效矩形用包含两端点的四条线绘制。
     if ((width <= 0) || (height <= 0))
     {
         return;
@@ -221,6 +232,7 @@ void OLED_FillRect(int16_t x, int16_t y, int16_t width, int16_t height, uint8_t 
     int16_t xx;
     int16_t yy;
 
+    //按行填充指定范围，交给单像素入口裁剪屏幕边缘。
     for (yy = y; yy < (int16_t)(y + height); yy++)
     {
         for (xx = x; xx < (int16_t)(x + width); xx++)
@@ -237,6 +249,7 @@ void OLED_DrawBitmap(int16_t x, int16_t y, uint8_t width, uint8_t height,
     uint8_t xx;
     uint8_t yy;
 
+    //位图指针有效后，按字节向上取整计算每行跨度。
     if (bitmap == (const uint8_t *)0)
     {
         return;
@@ -246,6 +259,7 @@ void OLED_DrawBitmap(int16_t x, int16_t y, uint8_t width, uint8_t height,
     {
         for (xx = 0U; xx < width; xx++)
         {
+            //位图每字节从高位起绘制，只将有图案的位画入缓冲。
             if ((bitmap[(yy * row_bytes) + (xx / 8U)] & (uint8_t)(0x80U >> (xx & 7U))) != 0U)
             {
                 OLED_DrawPixel((int16_t)(x + xx), (int16_t)(y + yy), color);
@@ -261,6 +275,7 @@ void OLED_DrawChar(int16_t x, int16_t y, char character, uint8_t color)
     uint8_t row;
     uint8_t found;
 
+    //先把小写映射为大写，字母与数字可以共用已有点阵。
     memset(glyph, 0, sizeof(glyph));
     found = 1U;
     if ((character >= 'a') && (character <= 'z'))
@@ -275,6 +290,7 @@ void OLED_DrawChar(int16_t x, int16_t y, char character, uint8_t color)
     {
         memcpy(glyph, s_font_upper[character - 'A'], 5U);
     }
+    //标点使用单独的列掩码，空格沿用初始空白点阵。
     else if (character == ':')
     {
         glyph[1] = 0x36U;
@@ -324,6 +340,7 @@ void OLED_DrawChar(int16_t x, int16_t y, char character, uint8_t color)
     {
         found = 0U;
     }
+    //未收录字符显示方框，留出与正常字符相同的宽度。
     if (found == 0U)
     {
         glyph[0] = 0x7FU;
@@ -332,6 +349,7 @@ void OLED_DrawChar(int16_t x, int16_t y, char character, uint8_t color)
         glyph[3] = 0x41U;
         glyph[4] = 0x7FU;
     }
+    //按列展开五列七行点阵，通过统一像素入口处理边缘裁剪。
     for (column = 0U; column < 5U; column++)
     {
         for (row = 0U; row < 7U; row++)
@@ -349,6 +367,7 @@ void OLED_DrawString(int16_t x, int16_t y, const char *text, uint8_t color)
     int16_t cursor_x;
     int16_t cursor_y;
 
+    //无文本时直接返回，以调用者提供的坐标作为首行起点。
     if (text == (const char *)0)
     {
         return;
@@ -357,6 +376,7 @@ void OLED_DrawString(int16_t x, int16_t y, const char *text, uint8_t color)
     cursor_y = y;
     while (*text != '\0')
     {
+        //换行回到原始横坐标，普通字符前进六像素以保留字间距。
         if (*text == '\n')
         {
             cursor_x = x;

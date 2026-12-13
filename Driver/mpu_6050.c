@@ -14,6 +14,7 @@
  *------------------------------------------------------*/
 static uint8_t MPU_Write_Byte(uint8_t reg, uint8_t data)
 {
+    //把单寄存器写入的 HAL 状态转换为本驱动的零成功约定。
     return (BSP_IIC_WriteReg(
                 MPU_IIC_ID,
                 MPU_ADDR,
@@ -30,6 +31,7 @@ static uint8_t MPU_Write_Byte(uint8_t reg, uint8_t data)
  *------------------------------------------------------*/
 static uint8_t MPU_Read_Byte(uint8_t reg)
 {
+    //预置 0xFF 作为读到有效字节之前的默认值。
     uint8_t res = 0xFFU;
 
     BSP_IIC_ReadReg(
@@ -84,6 +86,7 @@ static uint8_t MPU_Read_Len(
     uint8_t len,
     uint8_t *buf)
 {
+    //从指定寄存器起连续读取，调用方通过返回值判断数据是否有效。
     return (BSP_IIC_ReadRegs(
                 MPU_IIC_ID,
                 addr,
@@ -103,6 +106,7 @@ static uint8_t MPU_Read_Len(
  *------------------------------------------------------*/
 static uint8_t MPU_Set_Gyro_Fsr(uint8_t fsr)
 {
+    //将陀螺仪量程选择编码放入配置寄存器的量程位。
     return MPU_Write_Byte(
         MPU_GYRO_CFG_REG,
         fsr << 3
@@ -120,6 +124,7 @@ static uint8_t MPU_Set_Gyro_Fsr(uint8_t fsr)
  *------------------------------------------------------*/
 static uint8_t MPU_Set_Accel_Fsr(uint8_t fsr)
 {
+    //将加速度计量程编码写在与陀螺仪对应的独立寄存器。
     return MPU_Write_Byte(
         MPU_ACCEL_CFG_REG,
         fsr << 3
@@ -134,6 +139,7 @@ static uint8_t MPU_Set_LPF(uint16_t lpf)
 {
     uint8_t data = 0U;
 
+    //按照请求的截止频率选择芯片支持的低通带宽档位。
     if(lpf >= 188U)
     {
         data = 1U;
@@ -175,6 +181,7 @@ static uint8_t MPU_Set_Rate(uint16_t rate)
     uint8_t data;
     uint8_t res;
 
+    //把请求采样率限制在分频寄存器可以表示的范围内。
     if(rate > 1000U)
     {
         rate = 1000U;
@@ -185,6 +192,7 @@ static uint8_t MPU_Set_Rate(uint16_t rate)
         rate = 4U;
     }
 
+    //以 1 kHz 为基准计算分频值，写入失败时保留该错误。
     data = (uint8_t)(1000U / rate - 1U);
 
     res = MPU_Write_Byte(
@@ -197,6 +205,7 @@ static uint8_t MPU_Set_Rate(uint16_t rate)
         return res;
     }
 
+    //分频设置成功后，按实际选用采样率的一半选择滤波带宽。
     return MPU_Set_LPF(rate / 2U);
 }
 
@@ -333,6 +342,7 @@ short MPU_Get_Temperature(void)
     short raw;
     float temp;
 
+    //连续读取温度高低字节，读失败时沿用接口约定的零返回值。
     if(MPU_Read_Len(
         MPU_ADDR,
         MPU_TEMP_OUTH_REG,
@@ -342,6 +352,7 @@ short MPU_Get_Temperature(void)
         return 0;
     }
 
+    //拼成有符号原始温度，用芯片的换算系数转成百分之一摄氏度。
     raw = (short)(
         ((uint16_t)buf[0] << 8) |
         buf[1]
@@ -365,6 +376,7 @@ uint8_t MPU_Get_Gyroscope(
     uint8_t buf[6];
     uint8_t res;
 
+    //一次读取 XYZ 六字节，避免分别发起三次寄存器事务。
     res = MPU_Read_Len(
         MPU_ADDR,
         MPU_GYRO_XOUTH_REG,
@@ -372,6 +384,7 @@ uint8_t MPU_Get_Gyroscope(
         buf
     );
 
+    //仅在整块读取成功后才更新三个输出，各轴高字节在前。
     if(res == 0U)
     {
         *gx = (short)(
@@ -405,6 +418,7 @@ uint8_t MPU_Get_Accelerometer(
     uint8_t buf[6];
     uint8_t res;
 
+    //从加速度 X 轴高字节开始，连续读取三个轴的数据。
     res = MPU_Read_Len(
         MPU_ADDR,
         MPU_ACCEL_XOUTH_REG,
@@ -412,6 +426,7 @@ uint8_t MPU_Get_Accelerometer(
         buf
     );
 
+    //成功后按高低字节还原三个有符号轴值，读失败保留原输出。
     if(res == 0U)
     {
         *ax = (short)(
