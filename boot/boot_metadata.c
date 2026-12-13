@@ -3,10 +3,12 @@
 
 #include <string.h>
 
+//获取槽元数据页起始地址
 static uint32_t BootMeta_GetAddress(BootSlot_t slot)
 {
     if (slot == BOOT_SLOT_A)
     {
+        //A、B 使用不同的元数据页，未识别的槽由调用方拒绝访问。
         return SLOT_A_META_ADDR;
     }
 
@@ -18,11 +20,13 @@ static uint32_t BootMeta_GetAddress(BootSlot_t slot)
     return 0U;
 }
 
+//检查元数据标记、归属与镜像范围
 bool BootMeta_IsValid(BootSlot_t slot,
                       const BootSlotMetadata_t *metadata)
 {
 	uint32_t slot_size;
 	
+	//先验证结构标记及归属槽，再用该槽容量检查镜像长度。
 	if ( metadata == NULL)									
 		return false;
 	if ( metadata->magic != BOOT_META_MAGIC)
@@ -37,6 +41,7 @@ bool BootMeta_IsValid(BootSlot_t slot,
 	else
 		return false;
 	
+	//空槽没有可检查的镜像长度，其余状态均要求有效长度。
 	if (metadata->state != (uint32_t)SLOT_STATE_EMPTY)
 	{
 		if ((metadata->firmware_size == 0U) ||
@@ -48,6 +53,7 @@ bool BootMeta_IsValid(BootSlot_t slot,
 	return true;
 }
 
+//读取并验证指定槽的元数据
 bool BootMeta_Read(BootSlot_t slot,
                    BootSlotMetadata_t *metadata)
 {
@@ -61,6 +67,7 @@ bool BootMeta_Read(BootSlot_t slot,
 	if (address == 0u)
 		return false;
 	
+	//逐字读取固定大小的元数据，再验证它是否属于请求的槽。
 	flash_data = (uint32_t *)address;
 	
 	metadata_data = (uint32_t *)metadata;
@@ -73,6 +80,7 @@ bool BootMeta_Read(BootSlot_t slot,
 	return BootMeta_IsValid(slot, metadata);
 }
 
+//整页更新并校验指定槽的元数据
 bool BootMeta_Write(BootSlot_t slot,
                     const BootSlotMetadata_t *metadata)
 {
@@ -89,6 +97,7 @@ bool BootMeta_Write(BootSlot_t slot,
 	if (address == 0u)
 		return false;
 	
+	//以擦除值补齐整页，元数据写入后逐字回读校验。
 	memset(
     page_data,
     0xFF,
@@ -127,6 +136,7 @@ bool BootMeta_CheckBootAttempts(BootSlot_t slot,
 		return true;
 	}
 
+	//试启动次数已达上限，先将 BAD 状态持久化再继续选槽。
 	metadata->state =
 			(uint32_t)SLOT_STATE_BAD;
 
@@ -138,6 +148,7 @@ bool BootMeta_CheckBootAttempts(BootSlot_t slot,
 	return true;	
 }
 
+//持久化本次待确认镜像的启动尝试
 bool BootMeta_RecordBootAttempt(BootSlot_t slot,
                                 BootSlotMetadata_t *metadata)
 {
@@ -151,6 +162,7 @@ bool BootMeta_RecordBootAttempt(BootSlot_t slot,
 		return true;
 	}
 
+	//仅对待确认槽记录本次尝试，计数写回成功才允许跳转。
 	metadata->boot_attempt++;
 
 	if (!BootMeta_Write(slot, metadata))
@@ -161,8 +173,10 @@ bool BootMeta_RecordBootAttempt(BootSlot_t slot,
 	return true;
 }
 
+//查询当前应用构建对应的槽
 BootSlot_t App_GetCurrentSlot(void)
 {
+//使用本目标的编译选项确定运行槽，Bootloader 没有应用槽身份。
 #if defined(APPLICATION_A_BUILD)
 
 	return BOOT_SLOT_A;
@@ -178,11 +192,13 @@ BootSlot_t App_GetCurrentSlot(void)
 #endif
 }
 
+//确认已稳定运行的应用镜像
 bool App_ConfirmCurrentSlot(void)
 {
 	BootSlot_t slot;
 	BootSlotMetadata_t metadata;
 
+	//读取当前运行槽的元数据，避免确认另一个槽的固件。
 	slot = App_GetCurrentSlot();
 
 	if (slot == BOOT_SLOT_NONE)

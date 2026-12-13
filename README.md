@@ -11,6 +11,8 @@
 - `shangweiji/`：PySide6 Roxy OTA GUI 及其测试。
 - `info.ciallo`：可移植固件包输出（由 `python roxy_ota_send.py --ciallo` 生成，不作为构建输出提交）。
 
+维护固件、命令行或 GUI 前，请参阅[模块职责与函数注释约定](Docs/Code_Style.md)。
+
 ## 离线测试
 
 ```powershell

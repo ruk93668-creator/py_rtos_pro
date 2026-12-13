@@ -22,12 +22,14 @@ static const BspGpioConfig_t gpiosconfig[gpio_num] = {
 };
 
 
+//初始化旋钮、按键、BLE 休眠脚和中断
 HAL_StatusTypeDef BSP_GPIO_INIT(void){
 	
   __HAL_RCC_GPIOA_CLK_ENABLE();     	
 	/*****************************gpioa**********************************/ 
   GPIO_InitTypeDef  GPIOA_InitStruct = {0};
 	
+  //旋钮 A、B 相均使用双边沿中断，按压键由任务读取输入电平。
   GPIOA_InitStruct.Pin = gpiosconfig[gpioa].pin;
   GPIOA_InitStruct.Mode = GPIO_MODE_IT_RISING_FALLING;            
   GPIOA_InitStruct.Pull = GPIO_PULLUP;                    /* Enable pull-up */
@@ -61,6 +63,7 @@ HAL_StatusTypeDef BSP_GPIO_INIT(void){
 	/*****************************gpio_ble_sleep**********************************/ 	
 	__HAL_RCC_GPIOB_CLK_ENABLE();
 	GPIO_InitTypeDef  GPIO_ble_InitStruct = {0};
+	//BLE 休眠脚使用推挽输出，初始拉低。
 	GPIO_ble_InitStruct.Pin   = GPIO_PIN_0;
 	GPIO_ble_InitStruct.Mode  = GPIO_MODE_OUTPUT_PP;
 	GPIO_ble_InitStruct.Pull  = GPIO_NOPULL;
@@ -82,10 +85,14 @@ HAL_StatusTypeDef BSP_GPIO_INIT(void){
 	return HAL_OK;
 }
 
+//读取逻辑 GPIO 对应的板级引脚
 bool BSP_GPIO_READ(GpioId_t gpio){
+	//按逻辑编号查表，返回该引脚的实际输入电平。
 	return HAL_GPIO_ReadPin(gpiosconfig[gpio].port, gpiosconfig[gpio].pin);
 }
 
+//设置逻辑 GPIO 对应的输出电平
 void BSP_GPIO_WRITE(GpioId_t gpio, bool state){
+	//从映射表取得端口和引脚，电平含义由设备驱动解释。
 	HAL_GPIO_WritePin(gpiosconfig[gpio].port, gpiosconfig[gpio].pin, (GPIO_PinState)state);
 }

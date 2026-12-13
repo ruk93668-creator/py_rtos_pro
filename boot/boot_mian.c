@@ -6,6 +6,7 @@
 #include "boot_select.h"
 #include "boot_crc.h"
 
+//检查两个镜像并启动选中的应用槽
 int main(void)
 {
 	BootSlotMetadata_t meta_a = {0};
@@ -29,7 +30,7 @@ int main(void)
 
 	HAL_Init();
 
-	/* 1. 读取 A/B Metadata */
+	//分别读取两槽元数据，读失败的槽无法进入候选集合。
 	meta_a_valid =
 		BootMeta_Read(BOOT_SLOT_A, &meta_a);
 
@@ -37,7 +38,7 @@ int main(void)
 		BootMeta_Read(BOOT_SLOT_B, &meta_b);
 
 
-	/* 2. 检查 PENDING 启动次数 */
+	//先处理试启动次数已耗尽的 PENDING 槽，标坏写回失败也排除该槽。
 	if (meta_a_valid)
 	{
 		if (!BootMeta_CheckBootAttempts(
@@ -59,7 +60,7 @@ int main(void)
 	}
 
 
-	/* 3. 检查 APP 向量表 */
+	//检查两个槽的初始栈和复位入口是否落在允许的范围内。
 	slot_a_valid =
 		Boot_IsSlotValid(
 				SLOT_A_START_ADDR,
@@ -71,7 +72,7 @@ int main(void)
 				SLOT_B_END_ADDR);
 
 
-	/* 4. CRC32 校验 */
+	//仅对元数据、启动状态和向量均有效的镜像计算整镜像 CRC。
 	if (meta_a_valid &&
 		slot_a_valid &&
 		Boot_IsStateBootable(meta_a.state))
@@ -109,7 +110,7 @@ int main(void)
 		Boot_IsStateBootable(meta_b.state);
 
 
-	/* 6. 选择版本最高的可启动固件 */
+	//在可启动槽中按版本选择，同版本优先 A 槽。
 	boot_slot =
 		Boot_SelectSlot(
 				slot_a_bootable,
@@ -146,7 +147,7 @@ int main(void)
 		Boot_JumpToSlot(SLOT_B_START_ADDR);
 	}
 
-	/* 没有任何可启动固件 */
+	//没有完成跳转时留在 Bootloader。
 	while (1)
 	{
 	}

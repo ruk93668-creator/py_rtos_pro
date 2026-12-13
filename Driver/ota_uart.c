@@ -13,16 +13,19 @@ static uint8_t s_ota_tx_frame[OTA_INFO_FRAME_SIZE];
 		 
 static UartId_t s_ota_uart_id = uart_typec;
 
+//按线协议编码一个 32 位字段
 static void OtaUart_WriteU32LE(
     uint8_t *data,
     uint32_t value)
 {
+    //按线协议的小端顺序写入，避免依赖结构体布局。
     data[0] = (uint8_t)(value & 0xFFU);
     data[1] = (uint8_t)((value >> 8U) & 0xFFU);
     data[2] = (uint8_t)((value >> 16U) & 0xFFU);
     data[3] = (uint8_t)((value >> 24U) & 0xFFU);
 }
 
+//发送不带载荷的应答帧
 static bool OtaUart_SendResponse(uint8_t type,
                                  uint16_t seq)
 {
@@ -37,6 +40,7 @@ static bool OtaUart_SendResponse(uint8_t type,
 	frame[3] = (uint8_t)(seq & 0xffu);
 	frame[4] = (uint8_t)((seq >> 8u) & 0xffu);
 	
+	//ACK 和 NACK 都没有载荷，CRC 只覆盖类型、序号和零长度。
 	frame[5] = 0u;
 	frame[6] = 0u;
 	
@@ -58,10 +62,12 @@ static bool OtaUart_SendResponse(uint8_t type,
 
 
 
+//选择 OTA 使用的串口
 bool OtaUart_SetPort(OtaUartPort_t port)
 {
     UartId_t new_id;
 
+    //先将对外端口映射到 BSP 通道，重复选择当前端口时保持半帧状态。
     switch (port)
     {
     case OTA_UART_TYPEC:
@@ -97,8 +103,10 @@ bool OtaUart_SetPort(OtaUartPort_t port)
     return true;
 }
 
+//读取当前 OTA 端口
 OtaUartPort_t OtaUart_GetPort(void)
 {
+    //对外返回 OTA 端口枚举，隐藏 BSP 的串口编号。
     if (s_ota_uart_id == uart_ble)
     {
         return OTA_UART_BLE;
@@ -107,33 +115,41 @@ OtaUartPort_t OtaUart_GetPort(void)
     return OTA_UART_TYPEC;
 }
 
+//初始化当前串口的 OTA 接收状态
 bool OtaUart_Init(void)
 {
+	//接收器从等待帧头开始工作。
 	OtaReceiver_Init();
 
 	return true;
 }
 
+//应答已执行的请求
 bool OtaUart_SendAck(uint16_t seq)
 {
+	//将确认响应关联到请求帧序号。
 	return OtaUart_SendResponse(
 			OTA_RSP_ACK,
 			seq);
 }
 
+//应答已识别但执行失败的请求
 bool OtaUart_SendNack(uint16_t seq)
 {
+	//将失败响应关联到请求帧序号。
 	return OtaUart_SendResponse(
 			OTA_RSP_NACK,
 			seq);
 }
 
+//编码并发送当前设备的双槽信息
 bool OtaUart_SendInfo(uint16_t seq)
 {
     OtaDeviceInfo_t info;
     uint8_t *payload;
     uint16_t crc;
 	
+	//信息帧使用模块静态缓冲区，发送忙时不能覆盖。
 	if ( BSP_UART_GetTxStatus(s_ota_uart_id) == HAL_BUSY)
 		return false;
 	
@@ -157,6 +173,7 @@ bool OtaUart_SendInfo(uint16_t seq)
 	s_ota_tx_frame[6] =
 			(uint8_t)((OTA_INFO_PAYLOAD_SIZE >> 8U) & 0xFFU);	
 	
+	//按上位机约定的顺序编码当前槽、A 槽信息和 B 槽信息。
 	payload =
 			&s_ota_tx_frame[OTA_FRAME_HEADER_SIZE];
 			
@@ -205,6 +222,7 @@ bool OtaUart_SendInfo(uint16_t seq)
 			&payload[40],
 			info.slot_b_boot_attempt);	
 			
+	//校验范围从类型起，覆盖整个 INFO 载荷。
 	crc =
 			Ota_CRC16_Calculate(
 					&s_ota_tx_frame[2],
@@ -232,6 +250,7 @@ bool OtaUart_SendInfo(uint16_t seq)
 	return true;
 }
 
+//将当前串口收到的字节交给组帧器并回复请求
 void OtaUart_Process(void)
 {
 	uint8_t byte;
@@ -239,6 +258,7 @@ void OtaUart_Process(void)
 	OtaRxResult_t result;
 	OtaResponseType_t response;
 
+	//读空当前串口接收队列，组帧器决定何时已有完整请求。
 	while (BSP_UART_ReadByte(
 					 s_ota_uart_id,
 					 &byte))
@@ -251,6 +271,7 @@ void OtaUart_Process(void)
 															&seq, 
 															&response);
 
+		//根据协议分发 ACK 或 INFO，只有能识别序号的错误帧才回应 NACK。
 		if (result == OTA_RX_RESULT_OK)
 		{
 				if (response == OTA_RESPONSE_ACK)

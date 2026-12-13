@@ -3,6 +3,7 @@
 #include "py32f0xx.h"
 #include "py32f071_hal_flash.h"
 
+//擦除一个对齐的应用或元数据页
 bool BootFlash_ErasePage(uint32_t address)
 {
 	FLASH_EraseInitTypeDef erase = {0};
@@ -25,6 +26,7 @@ bool BootFlash_ErasePage(uint32_t address)
 	erase.PageAddress = address;
 	erase.NbPages = 1u;
 	
+	//只擦一个页；结束后先锁回 Flash，再检查 HAL 状态和失败页号。
 	status = HAL_FLASH_Erase(&erase, &page_error);
 	
 	HAL_FLASH_Lock();
@@ -51,6 +53,7 @@ bool BootFlash_WritePage(uint32_t address, uint32_t *data)
 			return false;
 	}
 	
+	//地址和数据通过检查后整页编程，随后恢复写保护。
 	HAL_StatusTypeDef status = HAL_FLASH_PageProgram(address, data);
 	
 	HAL_FLASH_Lock();
@@ -69,6 +72,7 @@ bool BootFlash_VerifyPage(uint32_t address,
 	if ( address % FLASH_PAGE_SIZE)
 		return false;	
 	
+	//直接从 Flash 逐字读回，首个不匹配即报告本页校验失败。
 	flash_data = (volatile uint32_t *)address;
 	
 	for ( uint32_t i = 0; i < (FLASH_PAGE_SIZE / sizeof(uint32_t));i++)
