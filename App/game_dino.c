@@ -1,7 +1,7 @@
 ﻿#include "game_dino.h"
 #include "game_util.h"
 #include "service_display.h"
-#include "service_enmu.h"
+#include "service_input.h"
 #include <string.h>
 #define GROUND 30
 #define PLAYER_X 18

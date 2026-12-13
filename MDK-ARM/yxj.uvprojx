@@ -839,6 +839,11 @@
               <FilePath>..\Service\service_enmu.c</FilePath>
             </File>
             <File>
+              <FileName>service_input.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Service\service_input.c</FilePath>
+            </File>
+            <File>
               <FileName>service_main.c</FileName>
               <FileType>1</FileType>
               <FilePath>..\Service\service_main.c</FilePath>
@@ -2895,6 +2900,11 @@
               <FilePath>..\Service\service_enmu.c</FilePath>
             </File>
             <File>
+              <FileName>service_input.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Service\service_input.c</FilePath>
+            </File>
+            <File>
               <FileName>service_main.c</FileName>
               <FileType>1</FileType>
               <FilePath>..\Service\service_main.c</FilePath>
@@ -4763,6 +4773,11 @@
               <FileName>service_enmu.c</FileName>
               <FileType>1</FileType>
               <FilePath>..\Service\service_enmu.c</FilePath>
+            </File>
+            <File>
+              <FileName>service_input.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Service\service_input.c</FilePath>
             </File>
             <File>
               <FileName>service_main.c</FileName>

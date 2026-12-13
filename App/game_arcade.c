@@ -2,7 +2,7 @@
 #include "game_snake.h"
 #include "game_util.h"
 #include "service_display.h"
-#include "service_enmu.h"
+#include "service_input.h"
 #include <string.h>
 
 /* All positions/velocities are Q8. Fixed 10ms integration preserves subpixels. */

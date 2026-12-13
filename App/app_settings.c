@@ -4,7 +4,7 @@
 #include "ble.h"
 #include "boot_metadata.h"
 #include "service_display.h"
-#include "service_enmu.h"
+#include "service_input.h"
 
 static AppUartPort_t s_uart_port;
 static uint8_t s_done;
