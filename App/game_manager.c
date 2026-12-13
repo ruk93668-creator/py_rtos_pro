@@ -1,8 +1,8 @@
-#include "game_manager.h"
+﻿#include "game_manager.h"
 #include "game_dino.h"
 #include "game_snake.h"
 #include "game_arcade.h"
-#include "service_enmu.h"
+#include "service_input.h"
 #include "service_display.h"
 
 typedef struct
@@ -27,10 +27,12 @@ static uint8_t s_running;
 static uint8_t s_exit_pending;
 static uint8_t s_paused;
 
+//初始化游戏注册表中的实例
 void GameManager_Init(void)
 {
     uint8_t index;
 
+    //初始化所有注册游戏，等待菜单选中后再调用相应的 Enter。
     s_current_id = GAME_ID_DINO;
     s_running = 0U;
     s_exit_pending = 0U;
@@ -41,8 +43,10 @@ void GameManager_Init(void)
     }
 }
 
+//切换并进入指定游戏
 uint8_t GameManager_Start(GameId_t game_id)
 {
+    //先校验注册表索引，再退出当前游戏，以免非法请求打断运行。
     if ((unsigned)game_id >= GAME_ID_COUNT)
     {
         return 0U;
@@ -52,6 +56,7 @@ uint8_t GameManager_Start(GameId_t game_id)
         s_games[s_current_id].ops.Exit();
     }
     s_current_id = game_id;
+    //进入新游戏前清掉菜单输入，避免启动按键触发游戏动作。
     InputService_ClearFrame();
     s_paused = 0;
     s_games[s_current_id].ops.Enter();
@@ -60,8 +65,10 @@ uint8_t GameManager_Start(GameId_t game_id)
     return 1U;
 }
 
+//处理返回、暂停及当前游戏逻辑
 void GameManager_Update(uint32_t dt_ms)
 {
+    //空闲时跳过更新；返回键优先于暂停和游戏逻辑。
     if (s_running == 0U)
     {
         return;
@@ -73,14 +80,17 @@ void GameManager_Update(uint32_t dt_ms)
         s_exit_pending = 1U;
         return;
     }
+    //暂停时保留游戏状态，仅在恢复后推进时间。
     if (InputService_ConsumePress(INPUT_PAUSE)) s_paused ^= 1U;
     if (!s_paused) s_games[s_current_id].ops.Update(dt_ms);
 }
 
+//绘制当前游戏或暂停页
 void GameManager_Render(void)
 {
     if (s_running != 0U)
     {
+        //暂停界面由管理器绘制，正常画面交给当前游戏。
         if (s_paused) {
             if (!DisplayService_BeginFrame()) return;
             DisplayService_Text(40, 5, "PAUSED");
@@ -92,15 +102,19 @@ void GameManager_Render(void)
     }
 }
 
+//查询是否仍处于游戏模式
 uint8_t GameManager_IsRunning(void)
 {
+    //菜单根据此状态决定继续绘制游戏还是返回菜单。
     return s_running;
 }
 
+//获取并消费退出通知
 uint8_t GameManager_ConsumeExit(void)
 {
     uint8_t value;
 
+    //取出并清除退出通知，保证调用者只消费一次。
     value = s_exit_pending;
     s_exit_pending = 0U;
     return value;

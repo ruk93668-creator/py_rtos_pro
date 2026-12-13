@@ -26,9 +26,9 @@ if (!(Get-Command cl.exe -ErrorAction SilentlyContinue)) {
 }
 $sources = @('Tests\test_firmware.c', 'Driver\oled.c')
 $sources += Get-ChildItem -LiteralPath (Join-Path $repoRoot 'App') -Filter '*.c' | ForEach-Object { $_.FullName }
-# The host suite exercises App/Service game behavior.  OTA translation units
-# require the bootloader headers and hardware flash symbols, so keep them in
-# the ARMCC/Keil build checks rather than linking them into this host binary.
+# Link the real OTA byte receiver, protocol and boot policy. Flash operations
+# are replaced only in the host test executable.
+$sources += 'Tests\test_ota.c', 'Service\ota_receiver.c', 'Service\ota_protocol.c', 'boot\boot_select.c'
 $sources += Get-ChildItem -LiteralPath (Join-Path $repoRoot 'Service') -Filter 'service_*.c' | ForEach-Object { $_.FullName }
 $sources = $sources | ForEach-Object {
     if ([IO.Path]::IsPathRooted($_)) { $_ } else { Join-Path $repoRoot $_ }

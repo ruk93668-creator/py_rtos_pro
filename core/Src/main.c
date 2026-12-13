@@ -39,18 +39,16 @@
 
 
 #include "boot_metadata.h"
-#include "ota_protocol.h"
 #include "ota_uart.h"
-#include "bsp_usart.h"
 /* Private define ------------------------------------------------------------*/
 /* Private variables ---------------------------------------------------------*/
 /* Private user code ---------------------------------------------------------*/
 /* Private macro -------------------------------------------------------------*/
 /* Private function prototypes -----------------------------------------------*/
 static void APP_SystemClockConfig(void);
-static void Task1(void *pvParamters);
-static void Task2(void *pvParamters);
-static void Task3(void *pvParamters);
+static void ApplicationTask(void *argument);
+static void InputTask(void *argument);
+static void SensorTask(void *argument);
 static void OtaUartTask(void *argument);
 
 /**
@@ -65,6 +63,7 @@ int main(void)
   /* System clock configuration */
   APP_SystemClockConfig();
 
+  //先准备板级外设，再初始化输入、显示和应用状态。
   if (bsp_init() != 0U)
   {
     APP_ErrorHandler();
@@ -76,19 +75,17 @@ int main(void)
 	{
 		APP_ErrorHandler();
 	}
-  /* Initialize UART */
-//  BSP_USART_Config();
 
-  /* Create the tasks that are created using the original xTaskCreate() API function. */
-	if ((xTaskCreate(Task1, "Task1", 256, NULL, 1, NULL) != pdPASS) ||
-			(xTaskCreate(Task2, "Task2", 192, NULL, 2, NULL) != pdPASS) ||
-			(xTaskCreate(Task3, "Task3", 192, NULL, 3, NULL) != pdPASS) ||
+  //四个任务依赖上面的初始化结果，任一创建失败时进入统一错误处理。
+	if ((xTaskCreate(ApplicationTask, "Task1", 256, NULL, 1, NULL) != pdPASS) ||
+			(xTaskCreate(InputTask, "Task2", 192, NULL, 2, NULL) != pdPASS) ||
+			(xTaskCreate(SensorTask, "Task3", 192, NULL, 3, NULL) != pdPASS) ||
 			(xTaskCreate(OtaUartTask, "OtaUart", 256, NULL, 3, NULL) != pdPASS))
   {
     APP_ErrorHandler();
   }
 	
-  /* Start the scheduler. */
+  //调度器接管控制，若启动失败则进入错误处理。
   vTaskStartScheduler();
   APP_ErrorHandler();
 	
@@ -96,12 +93,8 @@ int main(void)
   return true;
 }
 
-/**
-  * @brief  Output log,express task1 is running.
-  * @param  *pvParamters: The parameters passed to the task function when the task is created
-  * @retval None
-  */
-static void Task1(void *pvParamters)
+//处理菜单与游戏，并在运行稳定后确认当前应用槽
+static void ApplicationTask(void *argument)
 {
     TickType_t last_wake = xTaskGetTickCount();
     TickType_t start_tick = xTaskGetTickCount();
@@ -110,12 +103,13 @@ static void Task1(void *pvParamters)
 
     bool boot_confirmed = false;
 
-    (void)pvParamters;
+    (void)argument;
 
     while (1)
     {
         uint32_t now_ms = HAL_GetTick();
 
+        //将两帧之间的实际毫秒数交给游戏和菜单逻辑。
         AppMain_Process(
             now_ms - last_process_ms);
 
@@ -136,6 +130,7 @@ static void Task1(void *pvParamters)
         }
 
 
+        //本轮超过周期时重新设定基准，避免立即补跑多帧。
         if ((TickType_t)(
                 xTaskGetTickCount() - last_wake) >=
             pdMS_TO_TICKS(10U))
@@ -150,18 +145,15 @@ static void Task1(void *pvParamters)
     }
 }
 
-/**
-  * @brief  Output log,express Task2 is running.
-  * @param  *pvParamters: The parameters passed to the task function when the task is created
-  * @retval None
-  */
-static void Task2(void *pvParamters)
+//将采样结果和按键转换为应用输入
+static void InputTask(void *argument)
 {
   TickType_t last_wake = xTaskGetTickCount();
-  (void)pvParamters;
+  (void)argument;
 
   while (1)
   {
+    //每 5 ms 推进动作识别和输入队列，超期时从当前时刻开始下一周期。
     ServiceMain_Process();
     if ((TickType_t)(xTaskGetTickCount() - last_wake) >= pdMS_TO_TICKS(5U))
     {
@@ -171,18 +163,15 @@ static void Task2(void *pvParamters)
   }
 }
 
-/**
-  * @brief  Output log,express Task3 is running.
-  * @param  *pvParamters: The parameters passed to the task function when the task is created
-  * @retval None
-  */
-static void Task3(void *pvParamters)
+//周期采样，向动作识别服务提供传感器读数
+static void SensorTask(void *argument)
 {
   TickType_t last_wake = xTaskGetTickCount();
-  (void)pvParamters;
+  (void)argument;
 
   while (1)
   {
+    //每 20 ms 更新传感器快照，超期时重新设定唤醒基准。
     SensorService_Process();
     if ((TickType_t)(xTaskGetTickCount() - last_wake) >= pdMS_TO_TICKS(20U))
     {
@@ -197,6 +186,7 @@ static void OtaUartTask(void *argument)
 
     while (1)
     {
+        //处理当前端口已收到的字节，再让出 CPU 等待下一轮。
         OtaUart_Process();
 
         vTaskDelay(pdMS_TO_TICKS(1));
@@ -212,7 +202,7 @@ static void APP_SystemClockConfig(void)
   RCC_OscInitTypeDef RCC_OscInitStruct = {0};
   RCC_ClkInitTypeDef RCC_ClkInitStruct = {0};
 
-  /* Oscillator configuration */
+  //先使用 HSI 驱动 PLL，等待振荡器配置成功再切换系统时钟。
   RCC_OscInitStruct.OscillatorType = RCC_OSCILLATORTYPE_HSE | RCC_OSCILLATORTYPE_HSI | RCC_OSCILLATORTYPE_LSI | RCC_OSCILLATORTYPE_LSE; /* Select oscillator HSE, HSI, LSI, LSE */
   RCC_OscInitStruct.HSIState = RCC_HSI_ON;                          /* Enable HSI */
   RCC_OscInitStruct.HSIDiv = RCC_HSI_DIV1;                          /* HSI 1 frequency division */
@@ -231,7 +221,7 @@ static void APP_SystemClockConfig(void)
     APP_ErrorHandler();
   }
 
-  /* Clock source configuration */
+  //将 PLL 输出接入系统时钟，同时设置总线分频和 Flash 等待周期。
   RCC_ClkInitStruct.ClockType = RCC_CLOCKTYPE_HCLK | RCC_CLOCKTYPE_SYSCLK | RCC_CLOCKTYPE_PCLK1; /* Choose to configure clock HCLK, SYSCLK, PCLK1 */
   RCC_ClkInitStruct.SYSCLKSource = RCC_SYSCLKSOURCE_PLLCLK; /* Select PLL 72MHz as the system clock. */
   RCC_ClkInitStruct.AHBCLKDivider = RCC_SYSCLK_DIV1;     /* AHB clock 1 division */
@@ -250,7 +240,7 @@ static void APP_SystemClockConfig(void)
   */
 void APP_ErrorHandler(void)
 {
-  /* Infinite loop */
+  //保留当前错误现场，停止继续初始化或调度。
   while (1)
   {
   }
@@ -268,7 +258,7 @@ void assert_failed(uint8_t *file, uint32_t line)
 {
   /* User can add his own implementation to report the file name and line number,
      for example: printf("Wrong parameters value: file %s on line %d\r\n", file, line) */
-  /* Infinite loop */
+  //断言失败后停在现场，便于调试器查看调用栈。
   while (1)
   {
   }

@@ -1,4 +1,4 @@
-/* Host checks of the real App/Service code and existing OLED rasterizer.
+﻿/* Host checks of the real App/Service code and existing OLED rasterizer.
  * Hardware-facing calls are replaced here; this is not a board test. */
 #include <assert.h>
 #include <stdbool.h>
@@ -7,6 +7,8 @@
 #include <string.h>
 #include "bsp_iic.h"
 #include "key.h"
+#include "ble.h"
+#include "ota_uart.h"
 #include "mpu_6050.h"
 #include "oled.h"
 #include "service_config.h"
@@ -20,6 +22,25 @@
 #include "boot_metadata.h"
 #include "game_dino.h"
 #include "game_arcade.h"
+
+void TestOtaStateMachine(void);
+
+//本组设置页测试使用内存中的串口选择，收发协议由独立测试驱动。
+bool OtaUart_SetPort(OtaUartPort_t port)
+{
+    //真实驱动只接收这两个端口，本组测试不接触硬件队列。
+    return port == OTA_UART_TYPEC || port == OTA_UART_BLE;
+}
+
+void BLE_Wakeup(void)
+{
+    //主机没有蓝牙模块，设置页仍可请求唤醒。
+}
+
+void BLE_Sleep(void)
+{
+    //主机没有蓝牙模块，设置页仍可请求休眠。
+}
 
 static uint32_t now, lock_depth, sensor_init_calls, sensor_reads;
 static bool key_pressed;
@@ -398,6 +419,8 @@ static void TestSettings(void)
 }
 int main(void)
 {
+    //先验证串口组帧和选槽，再运行原有输入、游戏及显示回归。
+    TestOtaStateMachine();
     TestInput(); TestSensorAndMotion(); TestDino(); TestArcade(); TestAppAndDisplay(); TestSettings();
     puts("ALL HOST TESTS PASSED (hardware and scheduler integration are not exercised)");
     return 0;
