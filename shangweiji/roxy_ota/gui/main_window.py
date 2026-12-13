@@ -738,10 +738,7 @@ class MainWindow(QMainWindow):
         thread.start()
 
     def _query_finished(self, info: DeviceInfo) -> None:
-        self._device_info = info
-        self.current_slot_label.setText(self._slot_text(info.current_slot))
-        self._update_slot_card("A", info.slot_a)
-        self._update_slot_card("B", info.slot_b)
+        self._display_device_info(info)
         self.status_label.setText("设备已连接")
         self.append_log(f"当前运行槽位：{self._slot_text(info.current_slot)}")
         self.append_log("设备查询完成")
@@ -758,6 +755,13 @@ class MainWindow(QMainWindow):
         self._query_thread = None
         self._query_worker = None
         self._set_query_busy(False)
+
+    def _display_device_info(self, info: DeviceInfo) -> None:
+        # 两张槽位卡片和后续升级计划共用本次 INFO 快照。
+        self._device_info = info
+        self.current_slot_label.setText(self._slot_text(info.current_slot))
+        self._update_slot_card("A", info.slot_a)
+        self._update_slot_card("B", info.slot_b)
 
     def _update_slot_card(self, slot: str, info: SlotInfo) -> None:
         labels = self._slot_labels[slot]
@@ -929,10 +933,7 @@ class MainWindow(QMainWindow):
 
         if result.refreshed_info is not None:
             info = result.refreshed_info
-            self._device_info = info
-            self.current_slot_label.setText(self._slot_text(info.current_slot))
-            self._update_slot_card("A", info.slot_a)
-            self._update_slot_card("B", info.slot_b)
+            self._display_device_info(info)
             self.append_log(f"当前运行槽位：{self._slot_text(info.current_slot)}")
             self.append_log("设备信息刷新完成")
             self.update_upgrade_plan()

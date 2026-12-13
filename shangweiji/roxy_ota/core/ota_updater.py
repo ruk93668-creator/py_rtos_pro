@@ -45,6 +45,20 @@ class OtaResult:
     sent_bytes: int
 
 
+def _validate_image_slot(image: Any, target_slot: str) -> None:
+    # 包内槽位标签和镜像的链接位置都必须对应本次升级的目标槽。
+    if getattr(image, "slot", None) != target_slot:
+        raise OtaError(
+            f"firmware image slot mismatch: target={target_slot}, "
+            f"image={getattr(image, 'slot', None)!r}"
+        )
+    if getattr(image, "linked_slot", None) != target_slot:
+        raise OtaError(
+            f"firmware linked slot mismatch: target={target_slot}, "
+            f"linked={getattr(image, 'linked_slot', None)!r}"
+        )
+
+
 def make_ota_plan(device_info: DeviceInfo, image: Any) -> OtaPlan:
     """Recompute running slot, target slot and version from fresh INFO."""
 
@@ -56,16 +70,7 @@ def make_ota_plan(device_info: DeviceInfo, image: Any) -> OtaPlan:
         raise OtaError(f"target slot {target_slot} is currently executing")
     if image is None:
         raise OtaError(f"no firmware image is available for Slot {target_slot}")
-    if getattr(image, "slot", None) != target_slot:
-        raise OtaError(
-            f"firmware image slot mismatch: target={target_slot}, "
-            f"image={getattr(image, 'slot', None)!r}"
-        )
-    if getattr(image, "linked_slot", None) != target_slot:
-        raise OtaError(
-            f"firmware linked slot mismatch: target={target_slot}, "
-            f"linked={getattr(image, 'linked_slot', None)!r}"
-        )
+    _validate_image_slot(image, target_slot)
     version = next_version(device_info.slot_a.version, device_info.slot_b.version)
     return OtaPlan(running_slot, target_slot, version, image)
 
@@ -91,16 +96,7 @@ class OtaUpdater:
     def _validate_inputs(self) -> None:
         if self.target_slot not in ("A", "B"):
             raise OtaError(f"invalid target slot: {self.target_slot!r}")
-        if getattr(self.image, "slot", None) != self.target_slot:
-            raise OtaError(
-                f"firmware image slot mismatch: target={self.target_slot}, "
-                f"image={getattr(self.image, 'slot', None)!r}"
-            )
-        if getattr(self.image, "linked_slot", None) != self.target_slot:
-            raise OtaError(
-                f"firmware linked slot mismatch: target={self.target_slot}, "
-                f"linked={getattr(self.image, 'linked_slot', None)!r}"
-            )
+        _validate_image_slot(self.image, self.target_slot)
         data = bytes(getattr(self.image, "data", b""))
         size = getattr(self.image, "size", len(data))
         if size != len(data) or size <= 0:
